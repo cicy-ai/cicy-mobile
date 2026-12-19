@@ -58,6 +58,27 @@ export default {
       const plat = (request.headers.get('expo-platform')
         || new URL(request.url).searchParams.get('platform') || 'android').toLowerCase();
       const dir = `updates/${encodeURIComponent(rt)}`;
+      const platKey = plat === 'ios' ? 'ios' : 'android';
+      // Code-signed manifest: {sig, body} published as ONE object. `body` is
+      // replayed byte-for-byte (the signature covers those exact bytes) with
+      // the expo-signature header. Builds that embed the certificate reject
+      // anything else; older builds ignore the header. Only R2 is consulted —
+      // the retired OSS bucket never holds signed manifests.
+      const signedRes = await fetch(`${R2}/${dir}/manifest-${platKey}.signed.json`, { cf: { cacheTtl: 0 } }).catch(() => null);
+      if (signedRes && signedRes.ok) {
+        const pair = await signedRes.json().catch(() => null);
+        if (pair && typeof pair.body === 'string' && typeof pair.sig === 'string') {
+          return new Response(pair.body, {
+            headers: {
+              'expo-protocol-version': '1',
+              'expo-sfv-version': '0',
+              'expo-signature': pair.sig,
+              'cache-control': 'private, max-age=0',
+              'content-type': 'application/json; charset=utf-8',
+            },
+          });
+        }
+      }
       let r = await dualRead(`${dir}/manifest-${plat === 'ios' ? 'ios' : 'android'}.json`, { cf: { cacheTtl: 0 } });
       if (!r.ok && plat !== 'ios') r = await dualRead(`${dir}/manifest.json`, { cf: { cacheTtl: 0 } });
       if (!r.ok) return new Response('no update published for this runtime/platform', { status: 404 });

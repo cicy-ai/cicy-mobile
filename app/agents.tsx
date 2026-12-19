@@ -712,8 +712,8 @@ export default function Agents() {
           <Text variant="caption" style={{ color: theme.accent }}>
             {t('update.available', { version: apkUpdate.version })}
           </Text>
-          <Text variant="caption" tone="faint" numberOfLines={1}>
-            {t('update.tapToInstall')}
+          <Text variant="caption" tone="faint" numberOfLines={apkUpdate.reinstall ? 2 : 1}>
+            {apkUpdate.reinstall ? t('update.reinstallFirst') : t('update.tapToInstall')}
           </Text>
         </View>
         <PressableScale onPress={() => setApkUpdate(null)} hitSlop={8}>

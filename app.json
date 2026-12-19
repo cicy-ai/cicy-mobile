@@ -88,7 +88,8 @@
           "color": "#D97757",
           "defaultChannel": "agent-replies"
         }
-      ]
+      ],
+      "./plugins/withReleaseSigning.js"
     ],
     "experiments": {
       "typedRoutes": false,
@@ -99,7 +100,12 @@
       "url": "https://m.cicy-ai.com/updates/manifest",
       "enabled": true,
       "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "codeSigningCertificate": "./certs/ota-certificate.crt",
+      "codeSigningMetadata": {
+        "keyid": "main",
+        "alg": "rsa-v1_5-sha256"
+      }
     }
   }
 }

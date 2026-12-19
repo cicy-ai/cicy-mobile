@@ -33,7 +33,11 @@ write_version_json() {
     *) echo "raw apk missing on R2: $apk (content-type '$ct')" >&2; return 1 ;;
   esac
   # `zip:false`: the app opens the link and Android installs it straight away.
-  printf '{"version":"%s","apk":"%s","zip":false}' "$ver" "$apk" > version.json
+  # `reinstallBelow`: 1.0.34 is the first build signed with the release key
+  # (earlier ones carried the public debug key). Android refuses to install it
+  # over an older build, so those builds show "uninstall the old version
+  # first" on the update banner instead of sending the user into a failed install.
+  printf '{"version":"%s","apk":"%s","zip":false,"reinstallBelow":"1.0.34"}' "$ver" "$apk" > version.json
   r2_put "cicy-mobile/version.json" version.json application/json
   echo "version.json → R2 (apk=${apk})"
 }

@@ -23,7 +23,11 @@ export function TerminalView({ url, onLoadEnd }: Props) {
   return (
     <WebView
       source={{ uri: url }}
-      originWhitelist={['*']}
+      // Only the terminal's own origin may load inside this WebView: its URL
+      // carries the session token, and with '*' any link the page navigated
+      // to would load here — in a view that holds the token and its cookies.
+      // Anything else is handed to the system browser.
+      originWhitelist={[originOf(url)]}
       javaScriptEnabled
       domStorageEnabled
       allowsInlineMediaPlayback
@@ -44,6 +48,11 @@ export function TerminalView({ url, onLoadEnd }: Props) {
       style={{ flex: 1, backgroundColor: '#000' }}
     />
   );
+}
+
+// scheme://host[:port] of a URL (RN's URL polyfill has no reliable .origin).
+function originOf(u: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i.exec(u)?.[0] ?? 'about:blank';
 }
 
 // Target terminal geometry. Without pinning, gotty fits xterm to the phone's

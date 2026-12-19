@@ -25,12 +25,25 @@
 // see a half-published update, and a failure on one platform can no longer
 // leave android and ios on different code.
 //
+// Code signing: app.json names a certificate (updates.codeSigningCertificate)
+// that release builds embed; those builds REJECT a manifest without a valid
+// signature, so nobody who merely gets write access to the bucket, the worker
+// or the domain can push code to phones. The manifest bytes are signed with
+// the matching private key and stored together with the signature in ONE
+// object (manifest-<platform>.signed.json = {sig, body}) so the pair can
+// never be seen half-switched; the worker replays `body` verbatim with the
+// `expo-signature` header. The plain manifest is still written for builds
+// from before code signing (they ignore the header).
+//
 // Env: R2_ACCOUNT_ID, R2_API_TOKEN (Cloudflare API token with R2 write).
+//      OTA_SIGNING_KEY — PEM private key matching the certificate. Required
+//                        whenever app.json configures one (dry runs included
+//                        only if set).
 //      OTA_DRY_RUN=1  — upload nothing; write the manifests to
 //                       <dist>/ota-manifest-<platform>.json (no creds needed).
 //      OTA_DIST       — export directory (default: dist).
 // Runtime version read from app.json.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createPublicKey, createSign, createVerify, randomUUID, X509Certificate } from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -60,6 +73,35 @@ const runtime = String(appJson.expo.runtimeVersion || '1');
 const meta = JSON.parse(readFileSync(path.join(DIST, 'metadata.json'), 'utf8'));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── code signing ────────────────────────────────────────────────────────────
+const certPath = appJson.expo.updates?.codeSigningCertificate;
+const signMeta = appJson.expo.updates?.codeSigningMetadata || {};
+const signingKey = process.env.OTA_SIGNING_KEY || '';
+if (certPath && !signingKey && !DRY) {
+  // Publishing unsigned would look fine and silently starve every signed build.
+  console.error('app.json configures OTA code signing but OTA_SIGNING_KEY is not set — refusing to publish');
+  process.exit(1);
+}
+let signManifest = null;
+if (certPath && signingKey) {
+  const cert = new X509Certificate(readFileSync(certPath));
+  const samePublicKey = createPublicKey(signingKey).export({ type: 'spki', format: 'der' })
+    .equals(cert.publicKey.export({ type: 'spki', format: 'der' }));
+  if (!samePublicKey) {
+    console.error(`OTA_SIGNING_KEY does not match ${certPath} — phones would reject every update`);
+    process.exit(1);
+  }
+  const keyid = signMeta.keyid || 'main';
+  const alg = signMeta.alg || 'rsa-v1_5-sha256';
+  // expo-signature is an RFC 8941 dictionary; the client verifies
+  // SHA256withRSA over the exact response body bytes.
+  signManifest = (body) => {
+    const sig = createSign('RSA-SHA256').update(body).sign(signingKey, 'base64');
+    if (!createVerify('RSA-SHA256').update(body).verify(cert.publicKey, sig, 'base64')) throw new Error('self-check of the manifest signature failed');
+    return `sig="${sig}", keyid="${keyid}", alg="${alg}"`;
+  };
+}
 
 // PUT a single object into R2 through the Cloudflare API (same call the
 // release workflow uses for version.json / the APK). key is the full object
@@ -216,16 +258,22 @@ if (!DRY) {
 // ── 4. switch the manifests — LAST, all platforms together ──────────────────
 for (const { platform, manifest, files } of plans) {
   const body = Buffer.from(JSON.stringify(manifest));
+  const signed = signManifest
+    ? Buffer.from(JSON.stringify({ sig: signManifest(body), body: body.toString('utf8') }))
+    : null;
   if (DRY) {
     const out = path.join(DIST, `ota-manifest-${platform}.json`);
     writeFileSync(out, body);
-    console.log(`dry run: manifest → ${out}`);
+    if (signed) writeFileSync(path.join(DIST, `ota-manifest-${platform}.signed.json`), signed);
+    console.log(`dry run: manifest → ${out}${signed ? ' (+ .signed.json)' : ''}`);
     continue;
   }
+  // Signed pair first: builds that verify signatures read only this object.
+  if (signed) await put(`cicy-mobile/updates/${runtime}/manifest-${platform}.signed.json`, signed, 'application/json');
   await put(`cicy-mobile/updates/${runtime}/manifest-${platform}.json`, body, 'application/json');
   if (platform === 'android') {
     // legacy path: pre-platform-routing clients/worker fall back to this
     await put(`cicy-mobile/updates/${runtime}/manifest.json`, body, 'application/json');
   }
-  console.log(`OTA published: platform=${platform} runtime=${runtime} id=${manifest.id} label=${label} files=${files}`);
+  console.log(`OTA published: platform=${platform} runtime=${runtime} id=${manifest.id} label=${label} files=${files} signed=${!!signed}`);
 }

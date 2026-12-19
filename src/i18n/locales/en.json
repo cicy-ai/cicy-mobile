@@ -203,6 +203,7 @@
   "update": {
     "available": "New version v{{version}} available",
     "tapToInstall": "Tap to download and install",
+    "reinstallFirst": "Signing key changed: uninstall this version first, then tap here to install (you will sign in again)",
     "otaReady": "Update downloaded",
     "otaTapToApply": "Tap to apply now"
   },

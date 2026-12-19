@@ -53,7 +53,6 @@ export async function transcribeAudio(fileUri: string, opts?: { language?: strin
   if (sttAgentId) form.append('agent_id', sttAgentId);
 
   const url = `${serverUrl}/api/stt`;
-  console.log('[stt] upload', { url, bytes, uri: fileUri });
 
   let res: Response;
   try {

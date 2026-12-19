@@ -129,14 +129,25 @@ Repo → Settings → Secrets and variables → Actions:
 | `CLOUDFLARE_API_TOKEN` | web deploy |
 | `CLOUDFLARE_ACCOUNT_ID` | web deploy |
 
-### Android signing
+### Signing
 
-The CI APK is signed with the **debug keystore** that `expo prebuild`
-generates — installable for sideload / Telegram distribution, but every build
-gets a different signature (can't upgrade-in-place, not Play-Store-ready). For a
-stable/upgradable signature, add a release keystore and a config plugin that
-wires a `release` `signingConfig`, then feed the keystore via a secret in the
-`android` job.
+**APK.** Release APKs are signed with the project's own keystore
+(`plugins/withReleaseSigning.js` reads it from the environment; CI gets it from
+the `ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASSWORD` secrets and refuses to
+publish an APK whose signer is anything else). Builds before **1.0.34** were
+signed with the template's public `debug.keystore`; Android will not install
+the new signature over them, so those installs must be uninstalled once — the
+in-app update banner says so (`reinstallBelow` in `version.json`).
+
+**OTA.** Update manifests are code-signed. Release builds embed
+`certs/ota-certificate.crt` and reject any manifest that is not signed by the
+matching private key (`OTA_SIGNING_KEY` secret), so write access to the bucket,
+the worker or the domain is not enough to push code to phones. Builds from
+before 1.0.34 do not verify signatures.
+
+Both private keys live only in the GitHub secrets and in the maintainer's
+backup. Losing the APK keystore means no build can ever update an installed
+app again; losing the OTA key means shipping a new APK with a new certificate.
 
 ## Telegram Mini App
 

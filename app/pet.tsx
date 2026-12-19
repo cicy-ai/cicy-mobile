@@ -120,7 +120,9 @@ export default function PetScreen() {
           ref={webRef}
           key={url}
           source={{ uri: url }}
-          originWhitelist={['*']}
+          // Only the configured page's own origin loads in here (the default
+          // URL carries the hub token); other links open in the system browser.
+          originWhitelist={[/^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i.exec(url)?.[0] ?? 'about:blank']}
           javaScriptEnabled
           domStorageEnabled
           // hub 种的 cookie 要能存下来,子资源才自动放行
