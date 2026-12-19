@@ -87,7 +87,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      # No setup-android step: ubuntu-latest ships the Android SDK with its
+      # licenses accepted (ANDROID_HOME), and gradle fetches whatever
+      # platform / build-tools / NDK version the project asks for. The action
+      # (v3) broke — it installs the long-removed `tools` package — and it was
+      # one third-party action fewer to trust with the signing secrets anyway.
       - name: Install deps
         run: npm ci
       - name: Set version from tag
