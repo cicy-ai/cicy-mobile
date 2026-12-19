@@ -213,6 +213,18 @@
     "otaReady": "新版本已下载完成",
     "otaTapToApply": "点击立即生效(1 秒重载)"
   },
+  "home": {
+    "summaryBusy": "{{machines}} 台机器,{{working}} 个 Agent 正在工作",
+    "summaryIdle": "{{machines}} 台机器,全部空闲",
+    "search": "搜索 Agent 或机器",
+    "working": "正在工作",
+    "workingNow": "正在处理…",
+    "recent": "最近使用",
+    "machines": "机器",
+    "busyCount": "{{count}} 个在工作",
+    "mem": "内存",
+    "noMatch": "没有找到“{{query}}”"
+  },
   "machines": {
     "title": "我的机器",
     "subtitle": "{{count}} 台可访问",

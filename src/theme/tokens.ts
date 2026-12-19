@@ -4,34 +4,32 @@
 // Design tokens — single source of truth for the entire app.
 // Tone: warm, restrained, refined. Inspired by Claude mobile.
 
+// Control-room palette: cool neutral paper and ink so that COLOUR is reserved
+// for state — ember for the one action / selection on a screen, amber for an
+// agent that is working right now, green for done/online, red for failure.
+// (The earlier cream + clay wash tinted every surface and left state colours
+// nothing to stand out against.)
 const palette = {
-  // Warm neutrals — paper-like in light, deep warm gray in dark.
-  cream50: '#FAF9F5',
-  cream100: '#F5F4EF',
-  cream200: '#EBE9E2',
-  cream300: '#D9D7CE',
-  cream400: '#B3B0A4',
+  paper: '#F3F4F6',
+  white: '#FFFFFF',
+  mist: '#ECEEF1',
+  hairline: '#E3E5E9',
+  hairlineStrong: '#CDD1D8',
 
-  ink900: '#1A1915',
-  ink800: '#262522',
-  ink700: '#3A3936',
-  ink600: '#5A5853',
-  ink500: '#8C8A82',
-  ink400: '#B3B0A4',
+  ink900: '#0F1115',
+  ink600: '#555B66',
+  ink500: '#8A909B',
 
-  // Warm coffee accent (Claude-esque).
-  accent500: '#C96342',
-  accent600: '#B65334',
-  accent200: '#EFC8B6',
-  accent50: '#FBEFE7',
+  accent500: '#E8521E',
+  accent600: '#CC4416',
+  accent200: '#F9C9B6',
+  accent50: '#FDEEE8',
 
-  // Status — muted, not loud.
-  ok500: '#5C8C5C',
-  warn500: '#C99A3D',
-  danger500: '#B5483A',
+  ok500: '#12996A',
+  warn500: '#E89A00',
+  danger500: '#D5392B',
 
   black: '#000',
-  white: '#fff',
   transparent: 'transparent',
 };
 
@@ -52,11 +50,11 @@ type Theme = {
 };
 
 export const lightTheme: Theme = {
-  bg: palette.cream50,
+  bg: palette.paper,
   surface: palette.white,
-  surfaceMuted: palette.cream100,
-  border: palette.cream200,
-  borderStrong: palette.cream300,
+  surfaceMuted: palette.mist,
+  border: palette.hairline,
+  borderStrong: palette.hairlineStrong,
   text: palette.ink900,
   textMuted: palette.ink600,
   textFaint: palette.ink500,
@@ -68,19 +66,19 @@ export const lightTheme: Theme = {
 };
 
 export const darkTheme: Theme = {
-  bg: '#1A1915',
-  surface: '#262522',
-  surfaceMuted: '#2F2E2A',
-  border: '#3A3936',
-  borderStrong: '#4A4844',
-  text: '#F2F1EC',
-  textMuted: '#B3B0A4',
-  textFaint: '#8C8A82',
-  accent: palette.accent500,
+  bg: '#0C0D0F',
+  surface: '#16181C',
+  surfaceMuted: '#1F2227',
+  border: '#272A30',
+  borderStrong: '#3A3E46',
+  text: '#F2F3F5',
+  textMuted: '#A4A9B3',
+  textFaint: '#6F7580',
+  accent: '#FF6A36',
   accentText: palette.white,
-  ok: '#7AA77A',
-  warn: '#D9B05B',
-  danger: '#D26C5E',
+  ok: '#2CC08A',
+  warn: '#FFB629',
+  danger: '#F0604F',
 };
 
 export const spacing = {

@@ -209,6 +209,18 @@
     "otaReady": "Update downloaded",
     "otaTapToApply": "Tap to apply now"
   },
+  "home": {
+    "summaryBusy": "{{machines}} machines, {{working}} agents working",
+    "summaryIdle": "{{machines}} machines, all idle",
+    "search": "Search agents or machines",
+    "working": "Working now",
+    "workingNow": "Working…",
+    "recent": "Recent",
+    "machines": "Machines",
+    "busyCount": "{{count}} working",
+    "mem": "RAM",
+    "noMatch": "Nothing found for “{{query}}”"
+  },
   "machines": {
     "title": "My machines",
     "subtitle": "{{count}} reachable",

@@ -34,8 +34,8 @@ export default function Root({ children }: PropsWithChildren) {
 
         {/* PWA manifest + theme color (light/dark aware for the browser chrome). */}
         <link rel="manifest" href="/manifest.json" />
-        <meta name="theme-color" content="#FAF9F5" media="(prefers-color-scheme: light)" />
-        <meta name="theme-color" content="#1A1915" media="(prefers-color-scheme: dark)" />
+        <meta name="theme-color" content="#F3F4F6" media="(prefers-color-scheme: light)" />
+        <meta name="theme-color" content="#0C0D0F" media="(prefers-color-scheme: dark)" />
 
         {/* iOS "add to home screen" — full-screen standalone app, no Safari chrome. */}
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -71,15 +71,15 @@ const SPLASH_CSS = `
 #boot-splash {
   position: fixed; inset: 0; z-index: 9999;
   display: flex; align-items: center; justify-content: center;
-  background-color: #FAF9F5;
+  background-color: #F3F4F6;
 }
 @media (prefers-color-scheme: dark) {
-  #boot-splash { background-color: #1A1915; }
+  #boot-splash { background-color: #0C0D0F; }
 }
 .boot-spinner {
   width: 28px; height: 28px;
   border: 3px solid rgba(128,128,128,0.25);
-  border-top-color: #E8651A;
+  border-top-color: #E8521E;
   border-radius: 50%;
   animation: boot-spin 0.8s linear infinite;
 }
@@ -87,9 +87,9 @@ const SPLASH_CSS = `
 `;
 
 const BACKGROUND_CSS = `
-html, body { background-color: #FAF9F5; }
+html, body { background-color: #F3F4F6; }
 @media (prefers-color-scheme: dark) {
-  html, body { background-color: #1A1915; }
+  html, body { background-color: #0C0D0F; }
 }
 /* RN-web renders TextInput as <input>/<textarea>, which the browser gives a
    focus outline. The app draws its own focused border, so kill the default. */

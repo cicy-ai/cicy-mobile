@@ -33,6 +33,7 @@ import { CtxRing } from '@/src/components/CtxRing';
 import { PressableScale } from '@/src/components/PressableScale';
 import { Screen } from '@/src/components/Screen';
 import { TeamDrawer } from '@/src/components/TeamDrawer';
+import { StatusDot } from '@/src/components/StatusDot';
 import { TeamTitleModal } from '@/src/components/TeamTitleModal';
 import { Text } from '@/src/components/Text';
 import { api } from '@/src/api/http';
@@ -744,7 +745,10 @@ export default function Agents() {
   const renderHeader = () => (
     <View style={styles.headerRow}>
       <PressableScale
-        onPress={() => (hubMode && openProject ? leaveProject() : setDrawerOpen(true))}
+        // One level up: project → project list → home (which owns the drawer
+        // and the account). A QR-scanned team has no home above it, so there
+        // the button still opens the drawer.
+        onPress={() => (openProject ? leaveProject() : canStepBack ? router.dismissTo('/machines') : setDrawerOpen(true))}
         haptic
         scaleTo={0.94}
         style={styles.iconBtn}
@@ -756,17 +760,17 @@ export default function Agents() {
             { backgroundColor: theme.surface, borderColor: theme.border },
           ]}
         >
-          <Ionicons name={hubMode && openProject ? 'chevron-back' : 'menu'} size={22} color={theme.text} />
+          <Ionicons name={canStepBack ? 'chevron-back' : 'menu'} size={21} color={theme.text} />
         </View>
       </PressableScale>
 
       <View style={styles.titleWrap}>
         {currentTeam && hubMode && openProject ? (
           <PressableScale onPress={leaveProject} haptic={false} scaleTo={0.97} style={styles.titleBtn}>
-            <Text variant="h3" numberOfLines={1} style={{ textAlign: 'center' }}>
+            <Text variant="title" numberOfLines={1} style={{ textAlign: 'left' }}>
               {openProjectLabel}
             </Text>
-            <Text variant="caption" tone="faint" numberOfLines={1} ellipsizeMode="middle" style={{ textAlign: 'center', marginTop: 1 }}>
+            <Text variant="caption" tone="faint" numberOfLines={1} ellipsizeMode="middle" style={{ textAlign: 'left', marginTop: 1 }}>
               {currentTeam.title}
             </Text>
           </PressableScale>
@@ -777,7 +781,7 @@ export default function Agents() {
             scaleTo={0.97}
             style={styles.titleBtn}
           >
-            <Text variant="h3" numberOfLines={1} style={{ textAlign: 'center' }}>
+            <Text variant="title" numberOfLines={1} style={{ textAlign: 'left' }}>
               {currentTeam.title}
             </Text>
             <Text
@@ -785,13 +789,13 @@ export default function Agents() {
               tone="faint"
               numberOfLines={1}
               ellipsizeMode="middle"
-              style={{ textAlign: 'center', marginTop: 1 }}
+              style={{ textAlign: 'left', marginTop: 1 }}
             >
               {currentTeam.serverUrl.replace(/^https?:\/\//, '')}
             </Text>
           </PressableScale>
         ) : (
-          <Text variant="h3" tone="muted" style={{ textAlign: 'center' }}>
+          <Text variant="title" tone="muted" style={{ textAlign: 'left' }}>
             {t('agents.title')}
           </Text>
         )}
@@ -1220,27 +1224,25 @@ export default function Agents() {
       {renderUpdateBanner()}
       {listRows.length > 1 || sortRecent ? (
         <View style={styles.sortBar}>
-          {([false, true] as const).map((on) => {
-            const active = sortRecent === on;
-            return (
-              <PressableScale
-                key={String(on)}
-                onPress={() => setSortRecent(on)}
-                haptic
-                scaleTo={0.96}
-                hitSlop={4}
-                style={[
-                  styles.sortChip,
-                  { borderColor: active ? theme.accent : theme.border, backgroundColor: active ? theme.surface : 'transparent' },
-                ]}
-              >
-                {on ? <Ionicons name="time-outline" size={13} color={active ? theme.accent : theme.textMuted} /> : null}
-                <Text variant="caption" style={{ color: active ? theme.accent : theme.textMuted, fontWeight: active ? '600' : '400' }}>
-                  {on ? t('agents.sortRecent') : t('agents.sortDefault')}
-                </Text>
-              </PressableScale>
-            );
-          })}
+          <View style={[styles.sortSeg, { backgroundColor: theme.surfaceMuted }]}>
+            {([false, true] as const).map((on) => {
+              const active = sortRecent === on;
+              return (
+                <PressableScale
+                  key={String(on)}
+                  onPress={() => setSortRecent(on)}
+                  haptic
+                  scaleTo={0.97}
+                  hitSlop={4}
+                  style={[styles.sortChip, active && { backgroundColor: theme.surface }]}
+                >
+                  <Text variant="caption" style={{ color: active ? theme.text : theme.textMuted, fontWeight: active ? '600' : '400' }}>
+                    {on ? t('agents.sortRecent') : t('agents.sortDefault')}
+                  </Text>
+                </PressableScale>
+              );
+            })}
+          </View>
         </View>
       ) : null}
       <FlatList
@@ -1285,10 +1287,19 @@ export default function Agents() {
                 <Text variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
                   {item.label}
                 </Text>
-                <Text variant="caption" tone="muted" numberOfLines={1}>
-                  {t('agents.projectAgents', { count: item.count })}
-                  {item.working > 0 ? ` · ${t('agents.projectWorking', { count: item.working })}` : ''}
-                </Text>
+                <View style={styles.projectMeta}>
+                  <Text variant="caption" tone="muted" numberOfLines={1}>
+                    {t('agents.projectAgents', { count: item.count })}
+                  </Text>
+                  {item.working > 0 ? (
+                    <>
+                      <StatusDot tone="warn" pulse size={6} />
+                      <Text variant="caption" numberOfLines={1} style={{ color: theme.warn, fontWeight: '600' }}>
+                        {t('agents.projectWorking', { count: item.working })}
+                      </Text>
+                    </>
+                  ) : null}
+                </View>
                 {item.description ? (
                   <Text variant="caption" tone="faint" numberOfLines={1}>
                     {item.description}
@@ -1305,10 +1316,9 @@ export default function Agents() {
                   hitSlop={8}
                   style={[styles.projectEdit, { borderColor: theme.border }]}
                 >
-                  <Ionicons name="pencil" size={13} color={theme.textMuted} />
+                  <Ionicons name="ellipsis-horizontal" size={16} color={theme.textFaint} />
                 </PressableScale>
               ) : null}
-              <Ionicons name="chevron-forward" size={18} color={theme.textFaint} />
             </PressableScale>
           ) : item.kind === 'project' ? (
             <View style={[styles.projectHeader, { borderBottomColor: theme.border }]}>
@@ -1475,6 +1485,7 @@ function AgentRow({
         { backgroundColor: theme.surface, borderColor: theme.border },
       ]}
     >
+      {metrics?.working ? <View style={[rowStyles.rail, { backgroundColor: theme.warn }]} /> : null}
       {forkCount > 0 ? (
         <PressableScale
           onPress={() => onToggleCollapse?.(workerId)}
@@ -1532,7 +1543,6 @@ function AgentRow({
           ) : null}
         </View>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={theme.textFaint} />
     </PressableScale>
   );
 
@@ -1624,24 +1634,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    padding: spacing.md,
+    paddingVertical: spacing.md,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
     borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 0,
   },
+  projectMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   projectEdit: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: StyleSheet.hairlineWidth,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 2,
   },
   projectIcon: {
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1677,23 +1689,16 @@ const styles = StyleSheet.create({
   iconBtnFallback: {
     width: 40,
     height: 40,
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.pill,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  titleWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
-  sortBar: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: 2, paddingBottom: spacing.xs },
-  sortChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth * 2,
-  },
-  titleBtn: { alignItems: 'center', maxWidth: '100%', paddingVertical: 2, paddingHorizontal: spacing.sm },
+  titleWrap: { flex: 1, alignItems: 'flex-start', justifyContent: 'center', paddingHorizontal: spacing.xs },
+  sortBar: { flexDirection: 'row', paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  sortSeg: { flexDirection: 'row', padding: 2, borderRadius: 10 },
+  sortChip: { paddingHorizontal: spacing.md, paddingVertical: 5, borderRadius: 8 },
+  titleBtn: { alignItems: 'flex-start', maxWidth: '100%', paddingVertical: 2 },
 });
 
 const rowStyles = StyleSheet.create({
@@ -1703,9 +1708,11 @@ const rowStyles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
     borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 0,
     gap: spacing.md,
+    overflow: 'hidden',
   },
+  rail: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   gatewayDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
   // Fork-tree affordances (TeamPanel parity).
@@ -1719,10 +1726,7 @@ const rowStyles = StyleSheet.create({
   },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'nowrap' },
   modelChip: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: radius.sm,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 0,
     maxWidth: 130,
     flexShrink: 0,
   },
