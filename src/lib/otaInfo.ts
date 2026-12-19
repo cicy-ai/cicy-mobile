@@ -58,13 +58,22 @@ export function useOtaForegroundCheck(): void {
     if (!Updates?.isEnabled) return;
     let last = 0;
     let busy = false;
+    // The update already downloaded by this process. checkForUpdateAsync
+    // compares the server against the RUNNING update, so until the user applies
+    // a pending update it keeps answering isAvailable — and every foreground
+    // re-ran fetchUpdateAsync (one more manifest round trip) for nothing.
+    let fetchedId = '';
     const check = async () => {
       if (busy || Date.now() - last < FOREGROUND_CHECK_MIN_MS) return;
       busy = true;
       last = Date.now();
       try {
         const r = await Updates.checkForUpdateAsync();
-        if (r?.isAvailable) await Updates.fetchUpdateAsync();
+        if (!r?.isAvailable) return;
+        const id = String(r.manifest?.id ?? '');
+        if (id && id === fetchedId) return;
+        const f = await Updates.fetchUpdateAsync();
+        if (id && f?.isNew !== false) fetchedId = id;
       } catch {
         /* offline / manifest unreachable — try again next foreground */
       } finally {

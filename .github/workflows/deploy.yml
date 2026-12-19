@@ -161,15 +161,37 @@ jobs:
         run: |
           source scripts/r2-put.sh
           write_version_json "${GITHUB_REF_NAME#v}"
-      # Publish the SAME JS as an OTA update so devices already on this
-      # runtime converge without reinstalling the APK.
-      - name: Publish matching OTA update
+
+  # ── Matching OTA update → R2 ──────────────────────────────────────────────
+  # Publish the SAME JS as an OTA update so devices already on this runtime
+  # converge without reinstalling the APK. Its own job (not a step of the
+  # 40-minute android build) so it can share the ota workflow's concurrency
+  # group: a u* hot-fix tag and a release can no longer overwrite each other's
+  # manifest out of order, and a hot fix never queues behind gradle.
+  ota:
+    if: github.event_name == 'push'
+    needs: android
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cicy-mobile-ota
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install deps
+        run: npm ci
+      - name: Set version from tag
+        run: node scripts/sync-version.mjs "${GITHUB_REF_NAME#v}" "${{ github.run_number }}"
+      - name: Export update bundles (android + ios)
+        run: npx expo export -p android -p ios
+      - name: Publish OTA to R2
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_API_TOKEN: ${{ secrets.R2_API_TOKEN }}
-        run: |
-          npx expo export -p android -p ios
-          node scripts/publish-ota.mjs "${GITHUB_REF_NAME#v}"
+        run: node scripts/publish-ota.mjs "${GITHUB_REF_NAME#v}"
 
   # ── iOS unsigned IPA → R2 ──────────────────────────────────────────────────
   # Unsigned on purpose: Sideloadly / AltStore re-sign with the user's Apple ID

@@ -10,16 +10,29 @@
 //
 //   node scripts/publish-ota.mjs <version-label>
 //
-// Uploads every exported file under cicy-mobile/updates/<runtime>/<uuid>/… and
-// writes the complete expo-updates protocol-1 JSON manifest LAST at
-// cicy-mobile/updates/<runtime>/manifest-<platform>.json (atomic switch — the
-// worker serves it verbatim, so a check can never see a half-published update).
+// Layout on R2 (all under cicy-mobile/updates/):
+//   <runtime>/<uuid>/<bundle path>      the launch bundle — unique per publish
+//   assets/<sha256>.<ext>               images / fonts — CONTENT-ADDRESSED and
+//                                       shared by every publish and platform,
+//                                       so an unchanged asset is uploaded once,
+//                                       ever (it used to be ~100 re-uploads,
+//                                       ~20 MB, on every publish)
+//   <runtime>/manifest-<platform>.json  the expo-updates protocol-1 manifest
+//
+// Order matters: every file of EVERY platform goes up first, the launch
+// bundles are then read back through the public CDN, and only then are the
+// manifests switched (the worker serves them verbatim). So a check can never
+// see a half-published update, and a failure on one platform can no longer
+// leave android and ios on different code.
 //
 // Env: R2_ACCOUNT_ID, R2_API_TOKEN (Cloudflare API token with R2 write).
+//      OTA_DRY_RUN=1  — upload nothing; write the manifests to
+//                       <dist>/ota-manifest-<platform>.json (no creds needed).
+//      OTA_DIST       — export directory (default: dist).
 // Runtime version read from app.json.
 import { createHash, randomUUID } from 'node:crypto';
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const R2_BUCKET = 'cicy-assets-poc';
@@ -35,18 +48,24 @@ const MIME = {
 };
 
 const { R2_ACCOUNT_ID, R2_API_TOKEN } = process.env;
-if (!R2_ACCOUNT_ID || !R2_API_TOKEN) { console.error('missing R2 creds (R2_ACCOUNT_ID / R2_API_TOKEN)'); process.exit(1); }
+const DRY = process.env.OTA_DRY_RUN === '1';
+const DIST = process.env.OTA_DIST || 'dist';
+if (!DRY && (!R2_ACCOUNT_ID || !R2_API_TOKEN)) { console.error('missing R2 creds (R2_ACCOUNT_ID / R2_API_TOKEN)'); process.exit(1); }
 const R2_API = `https://api.cloudflare.com/client/v4/accounts/${R2_ACCOUNT_ID}/r2/buckets/${R2_BUCKET}/objects`;
 const label = process.argv[2] || 'dev';
+const UPLOAD_CONCURRENCY = 6;
 
 const appJson = JSON.parse(readFileSync('app.json', 'utf8'));
 const runtime = String(appJson.expo.runtimeVersion || '1');
-const meta = JSON.parse(readFileSync('dist/metadata.json', 'utf8'));
+const meta = JSON.parse(readFileSync(path.join(DIST, 'metadata.json'), 'utf8'));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // PUT a single object into R2 through the Cloudflare API (same call the
 // release workflow uses for version.json / the APK). key is the full object
 // key (e.g. "cicy-mobile/updates/2/<uuid>/bundle.hbc").
 async function put(key, buf, contentType) {
+  if (DRY) return;
   for (let attempt = 1; ; attempt += 1) {
     const url = `${R2_API}/${key.split('/').map(encodeURIComponent).join('/')}`;
     const res = await fetch(url, {
@@ -62,8 +81,46 @@ async function put(key, buf, contentType) {
     if (!retriable || attempt >= 5) throw new Error(`PUT ${key} → ${res.status} ${(await res.text()).slice(0, 200)}`);
     const delay = attempt * 2000;
     console.warn(`PUT ${key} → ${res.status}, retry ${attempt}/4 in ${delay}ms`);
-    await new Promise((r) => setTimeout(r, delay));
+    await sleep(delay);
   }
+}
+
+// HEAD an object on the public CDN. R2 answers with the object's MD5 as its
+// ETag, so "same size + same md5" proves the bytes are already there. The
+// query string keeps any intermediate cache from answering for R2. Any
+// failure → null (callers treat that as "not there").
+async function cdnHead(key) {
+  try {
+    const res = await fetch(`${CDN}/${key}?t=${Date.now()}`, {
+      method: 'HEAD',
+      // identity: otherwise Cloudflare compresses fonts / bundles on the fly
+      // and drops Content-Length (the ETag turns weak but stays the MD5).
+      headers: { 'Accept-Encoding': 'identity' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const len = res.headers.get('content-length');
+    return {
+      size: len == null ? null : Number(len),
+      md5: String(res.headers.get('etag') ?? '').replace(/^W\//, '').replace(/"/g, ''),
+    };
+  } catch {
+    return null;
+  }
+}
+const sameOnCdn = (head, f) => !!head && head.md5 === f.md5 && (head.size == null || head.size === f.buf.length);
+
+// Run fn over items, at most `limit` at a time; the first failure rejects.
+async function pool(items, limit, fn) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
 // Embed the public expo config like EAS does (extra.expoClient) so
@@ -82,47 +139,93 @@ try {
 // worker routes by the client's `expo-platform` request header.
 const platforms = ['android', 'ios'].filter((p) => meta.fileMetadata?.[p]?.bundle);
 if (platforms.length === 0) {
-  console.error('dist/metadata.json has no platform bundles — run `npx expo export -p android -p ios` first');
+  console.error(`${DIST}/metadata.json has no platform bundles — run \`npx expo export -p android -p ios\` first`);
   process.exit(1);
 }
 
+// ── 1. plan: hash every file, build the manifests ───────────────────────────
+const uploads = new Map(); // object key → file (dedupes assets shared by both platforms)
+const plans = [];
 for (const platform of platforms) {
   const fm = meta.fileMetadata[platform];
   const updateId = randomUUID();
-  const prefix = `cicy-mobile/updates/${runtime}/${updateId}`;
 
-  const assetEntry = (relPath, ext) => {
-    const buf = readFileSync(path.join('dist', relPath));
-    const sha = createHash('sha256').update(buf).digest('base64url');
+  const file = (relPath, ext, shared) => {
+    const buf = readFileSync(path.join(DIST, relPath));
+    const sha = createHash('sha256').update(buf);
     const md5 = createHash('md5').update(buf).digest('hex'); // key matches the client's embedded-asset keys → no re-download
     const contentType = MIME[ext] || 'application/octet-stream';
-    return { buf, entry: { hash: sha, key: md5, contentType, fileExtension: `.${ext}`, url: `${CDN}/${prefix}/${relPath}` }, relPath, contentType };
+    const key = shared
+      ? `cicy-mobile/updates/assets/${sha.copy().digest('hex')}.${ext}`
+      : `cicy-mobile/updates/${runtime}/${updateId}/${relPath}`;
+    const f = { key, buf, md5, contentType, shared, relPath };
+    if (!uploads.has(key)) uploads.set(key, f);
+    return { f, entry: { hash: sha.digest('base64url'), key: md5, contentType, fileExtension: `.${ext}`, url: `${CDN}/${key}` } };
   };
 
-  const launch = assetEntry(fm.bundle, 'hbc');
-  const assets = (fm.assets || []).map((a) => assetEntry(a.path, a.ext));
+  const launch = file(fm.bundle, 'hbc', false);
+  const assets = (fm.assets || []).map((a) => file(a.path, a.ext, true));
 
-  const manifest = {
-    id: updateId,
-    createdAt: new Date().toISOString(),
-    runtimeVersion: runtime,
-    launchAsset: launch.entry,
-    assets: assets.map((a) => a.entry),
-    metadata: {},
-    extra: { label, ...(expoClient ? { expoClient } : {}) },
-  };
+  plans.push({
+    platform,
+    launch: launch.f,
+    files: 1 + assets.length,
+    manifest: {
+      id: updateId,
+      createdAt: new Date().toISOString(),
+      runtimeVersion: runtime,
+      launchAsset: launch.entry,
+      assets: assets.map((a) => a.entry),
+      metadata: {},
+      extra: { label, ...(expoClient ? { expoClient } : {}) },
+    },
+  });
+}
 
-  const files = [launch, ...assets];
-  for (const f of files) {
-    await put(`${prefix}/${f.relPath}`, f.buf, f.contentType);
-    console.log(`[${platform}] uploaded`, f.relPath);
+// ── 2. upload what the CDN does not already hold ────────────────────────────
+let sent = 0;
+let sentBytes = 0;
+let reused = 0;
+await pool([...uploads.values()], UPLOAD_CONCURRENCY, async (f) => {
+  if (f.shared && sameOnCdn(await cdnHead(f.key), f)) {
+    reused += 1;
+    return;
   }
-  // manifests LAST — atomic switch per platform
+  await put(f.key, f.buf, f.contentType);
+  sent += 1;
+  sentBytes += f.buf.length;
+  console.log(DRY ? 'would upload' : 'uploaded', f.relPath, `(${f.buf.length} B)`);
+});
+console.log(`${DRY ? 'would upload' : 'uploaded'} ${sent} file(s), ${(sentBytes / 1048576).toFixed(1)} MB; ${reused} asset(s) already on the CDN`);
+
+// ── 3. the bundles must be readable where the phones will fetch them ────────
+// A manifest pointing at a bundle the CDN cannot serve would fail the update
+// on every device, so prove it before the switch (a fresh object can take a
+// moment to show up on the public domain — hence the retries).
+if (!DRY) {
+  for (const { platform, launch } of plans) {
+    let ok = false;
+    for (let attempt = 1; attempt <= 6 && !ok; attempt += 1) {
+      ok = sameOnCdn(await cdnHead(launch.key), launch);
+      if (!ok) await sleep(attempt * 2000);
+    }
+    if (!ok) throw new Error(`[${platform}] bundle not readable on the CDN: ${CDN}/${launch.key} — manifests left untouched`);
+  }
+}
+
+// ── 4. switch the manifests — LAST, all platforms together ──────────────────
+for (const { platform, manifest, files } of plans) {
   const body = Buffer.from(JSON.stringify(manifest));
+  if (DRY) {
+    const out = path.join(DIST, `ota-manifest-${platform}.json`);
+    writeFileSync(out, body);
+    console.log(`dry run: manifest → ${out}`);
+    continue;
+  }
   await put(`cicy-mobile/updates/${runtime}/manifest-${platform}.json`, body, 'application/json');
   if (platform === 'android') {
     // legacy path: pre-platform-routing clients/worker fall back to this
     await put(`cicy-mobile/updates/${runtime}/manifest.json`, body, 'application/json');
   }
-  console.log(`OTA published: platform=${platform} runtime=${runtime} id=${updateId} label=${label} files=${files.length}`);
+  console.log(`OTA published: platform=${platform} runtime=${runtime} id=${manifest.id} label=${label} files=${files}`);
 }

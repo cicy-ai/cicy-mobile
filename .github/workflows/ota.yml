@@ -16,6 +16,13 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # One publisher at a time, in push order (shared with the release's OTA
+    # job). Two u* tags pushed close together used to race: whichever run
+    # finished LAST owned the manifest, so the older code could win — and since
+    # its createdAt was newer, phones "updated" backwards onto it.
+    concurrency:
+      group: cicy-mobile-ota
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,6 +57,11 @@ jobs:
   # on days-old code and "fixed" bugs kept reproducing there.)
   web:
     runs-on: ubuntu-latest
+    # Serialised with web-deploy.yml and the release's web job (same group) —
+    # see the note in web-deploy.yml.
+    concurrency:
+      group: cicy-mobile-web
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
