@@ -4,6 +4,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { showBackButton } from '@/src/lib/telegram';
+import { sortByRecent, useRecentStore } from '@/src/lib/recentAgents';
 import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -308,10 +309,17 @@ export default function Agents() {
     | { kind: 'machine'; key: string; label: string }
     | { kind: 'project'; key: string; label: string; count: number; slug?: string }
     | { kind: 'projectCard'; key: string; label: string; count: number; working: number; slug?: string; description?: string };
+  // "Recent" order: agents by when their chat was last opened on this device
+  // (projects by their most recently opened agent). Off = the server's order.
+  const sortRecent = useRecentStore((s) => s.sortRecent);
+  const setSortRecent = useRecentStore((s) => s.setSortRecent);
+  const recentMap = useRecentStore((s) => (currentTeamId ? s.byTeam[currentTeamId] : undefined));
   const listRows = useMemo<ListRow[]>(() => {
     const wid = (a: Agent) => String(a.name ?? a.id ?? a.pane_id ?? '');
+    const recent = sortRecent ? (recentMap ?? {}) : null;
+    const byRecent = (list: Agent[]) => sortByRecent(list, recent, wid);
     const master = hubMode ? null : (agents.find((a) => wid(a) === hostPaneId) ?? null);
-    const workers = agents.filter((a) => a !== master);
+    const workers = byRecent(agents.filter((a) => a !== master));
     const byWid = new Map(workers.map((a) => [wid(a), a] as const));
     const isFork = (a: Agent) => String((a as any).source_kind || '') === 'fork' && !!(a as any).source_ref;
     // Project membership first (hub machines): a fork only nests under its
@@ -361,7 +369,7 @@ export default function Agents() {
       const forkCount = subtreeCount(w);
       const collapsed = collapsedWids.has(w);
       rows.push({ kind: 'agent', agent: a, depth, forkCount, collapsed });
-      if (!collapsed) for (const kid of byParent.get(w) || []) pushTree(kid, depth + 1);
+      if (!collapsed) for (const kid of byRecent(byParent.get(w) || [])) pushTree(kid, depth + 1);
     };
     const topLevel = workers.filter((a) => !nested.has(wid(a)));
     if (hubMode && (projects.length > 0 || master)) {
@@ -394,7 +402,11 @@ export default function Agents() {
         const st = String((m as any)?.status || a.status || '').toLowerCase();
         return st === 'working' || st === 'busy' || st === 'running' || st === 'thinking' || st === 'streaming';
       };
-      for (const sec of sections) {
+      // Recent order for the cards: a project is as recent as its most
+      // recently opened agent.
+      const lastUsed: Record<string, number> = {};
+      if (recent) for (const sec of sections) lastUsed[sec.key] = Math.max(0, ...sec.members.map((a) => recent[wid(a)] ?? 0));
+      for (const sec of sortByRecent(sections, recent ? lastUsed : null, (s) => s.key)) {
         const g = projects.find((x) => `p:${x.id}` === sec.key);
         rows.push({
           kind: 'projectCard',
@@ -421,7 +433,7 @@ export default function Agents() {
       for (const a of members) pushTree(a, 0);
     }
     return rows;
-  }, [agents, hostPaneId, collapsedWids, t, hubMode, projects, openProject, liveMetrics]);
+  }, [agents, hostPaneId, collapsedWids, t, hubMode, projects, openProject, liveMetrics, sortRecent, recentMap]);
 
   const load = useCallback(async () => {
     if (!currentTeam) {
@@ -1206,6 +1218,31 @@ export default function Agents() {
     <Screen>
       {renderHeader()}
       {renderUpdateBanner()}
+      {listRows.length > 1 || sortRecent ? (
+        <View style={styles.sortBar}>
+          {([false, true] as const).map((on) => {
+            const active = sortRecent === on;
+            return (
+              <PressableScale
+                key={String(on)}
+                onPress={() => setSortRecent(on)}
+                haptic
+                scaleTo={0.96}
+                hitSlop={4}
+                style={[
+                  styles.sortChip,
+                  { borderColor: active ? theme.accent : theme.border, backgroundColor: active ? theme.surface : 'transparent' },
+                ]}
+              >
+                {on ? <Ionicons name="time-outline" size={13} color={active ? theme.accent : theme.textMuted} /> : null}
+                <Text variant="caption" style={{ color: active ? theme.accent : theme.textMuted, fontWeight: active ? '600' : '400' }}>
+                  {on ? t('agents.sortRecent') : t('agents.sortDefault')}
+                </Text>
+              </PressableScale>
+            );
+          })}
+        </View>
+      ) : null}
       <FlatList
         data={listRows}
         keyExtractor={(r) =>
@@ -1646,6 +1683,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   titleWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
+  sortBar: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: 2, paddingBottom: spacing.xs },
+  sortChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+  },
   titleBtn: { alignItems: 'center', maxWidth: '100%', paddingVertical: 2, paddingHorizontal: spacing.sm },
 });
 

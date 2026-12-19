@@ -9,6 +9,8 @@
     "signOut": "退出登录"
   },
   "agents": {
+    "sortDefault": "默认",
+    "sortRecent": "最近使用",
     "title": "Agents",
     "errorTitle": "无法连接",
     "connectedCount": "{{count}} 个已连接",

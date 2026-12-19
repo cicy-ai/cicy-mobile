@@ -36,6 +36,7 @@ import { isHeadlessCicyAgent } from '@/src/lib/agentType';
 import { isTelegram, showBackButton } from '@/src/lib/telegram';
 import { dismissBootSplash } from '@/src/lib/bootSplash';
 import { useAuthStore } from '@/src/store/auth';
+import { useRecentStore } from '@/src/lib/recentAgents';
 import { useSettingsStore } from '@/src/store/settings';
 import { radius, spacing, useTheme } from '@/src/theme';
 
@@ -104,6 +105,10 @@ export default function Chat() {
     machineLabel?: string;
   }>();
   const agentId = String(rawAgentId);
+  // Opening a chat is what "recently used" means for the agent lists.
+  useEffect(() => {
+    useRecentStore.getState().touch(useAuthStore.getState().currentTeamId, agentId);
+  }, [agentId]);
   const { serverUrl, token } = useAuthStore();
   // Inside the Telegram Mini App we drop our own header and reuse Telegram's
   // native back button + title bar (saves vertical space).

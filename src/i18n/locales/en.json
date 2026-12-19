@@ -9,6 +9,8 @@
     "signOut": "Sign Out"
   },
   "agents": {
+    "sortDefault": "Default",
+    "sortRecent": "Recent",
     "title": "Agents",
     "errorTitle": "Couldn't reach server",
     "connectedCount": "{{count}} connected",
