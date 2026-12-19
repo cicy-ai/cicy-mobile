@@ -73,18 +73,35 @@ export function getInitData(): string {
 // Show Telegram's native header back button and wire it to `onClick` (so a
 // screen can drop its own in-app nav bar and reuse Telegram's chrome — saving
 // vertical space). Returns a cleanup that unhooks + hides it. No-op off-Telegram.
-export function showBackButton(onClick: () => void): () => void {
+//
+// Several screens can hold the button at once (the agents list stays mounted
+// under a chat, and a screen regaining focus claims it before the one above
+// has unmounted), so holders are stacked: the newest one gets the taps, and
+// the button is hidden only when the last holder lets go.
+const backHolders: (() => void)[] = [];
+let backBound: (() => void) | null = null;
+function syncBackButton(): void {
   const bb = getWebApp()?.BackButton;
-  if (!bb) return () => {};
+  if (!bb) return;
+  const top: (() => void) | null = backHolders.length ? backHolders[backHolders.length - 1] : null;
   try {
-    bb.onClick(onClick);
-    bb.show();
+    if (backBound && backBound !== top) bb.offClick(backBound);
+    if (top && backBound !== top) bb.onClick(top);
+    backBound = top;
+    if (top) bb.show();
+    else bb.hide();
   } catch {}
+}
+export function showBackButton(onClick: () => void): () => void {
+  if (!getWebApp()?.BackButton) return () => {};
+  // A fresh wrapper per call, so the same callback held twice stays two entries.
+  const holder = () => onClick();
+  backHolders.push(holder);
+  syncBackButton();
   return () => {
-    try {
-      bb.offClick(onClick);
-      bb.hide();
-    } catch {}
+    const i = backHolders.indexOf(holder);
+    if (i >= 0) backHolders.splice(i, 1);
+    syncBackButton();
   };
 }
 

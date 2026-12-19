@@ -8,7 +8,7 @@
 // and on pull-to-refresh).
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
@@ -90,12 +90,22 @@ export default function Machines() {
     setRefreshing(false);
   }, [syncInstances]);
 
+  // switchTeam is async, so a second tap (same card or another one) landing
+  // before it resolves used to push a second agents screen — back then showed
+  // the same list again instead of returning here.
+  const openingRef = useRef(false);
   const open = useCallback(
     async (inst: HubInstance) => {
       const team = teams.find((tm) => tm.kind === 'hub' && tm.instanceId === inst.instanceId);
-      if (!team) return;
-      await switchTeam(team.id);
-      router.push('/agents');
+      if (!team || openingRef.current) return;
+      openingRef.current = true;
+      try {
+        await switchTeam(team.id);
+        router.push('/agents');
+      } finally {
+        // Released a beat later so taps queued during the transition are dropped too.
+        setTimeout(() => { openingRef.current = false; }, 600);
+      }
     },
     [teams, switchTeam],
   );

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -38,6 +38,7 @@ type Props = {
 const DRAWER_W = Math.min(320, Dimensions.get('window').width * 0.84);
 
 export function TeamDrawer({ open, onClose }: Props) {
+  const pathname = usePathname();
   const { t } = useTranslation();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -100,7 +101,11 @@ export function TeamDrawer({ open, onClose }: Props) {
     onClose();
     // Teams are the secondary stack. Picking one from the Hub's drawer steps
     // into it; from the teams screen itself this is a no-op (already there).
-    router.navigate('/agents');
+    // …and from anywhere deeper (a project) it pops back to that list instead
+    // of pushing a second one on top. Only the machine list has no agents
+    // screen beneath it, so there it is a plain push.
+    if (pathname === '/machines') router.push('/agents');
+    else router.dismissTo('/agents');
   }
 
   // Long-press a team → in-app confirm overlay (RN-web's Alert.alert with
@@ -168,7 +173,12 @@ export function TeamDrawer({ open, onClose }: Props) {
               <PressableScale
                 onPress={() => {
                   onClose();
-                  setTimeout(() => router.navigate('/machines'), 80);
+                  // dismissTo, not navigate: navigate PUSHES a second machine
+                  // list on top (machines → agents → machines → agents …), so
+                  // every round trip added two screens that back then had to
+                  // unwind one by one. This pops back to the list underneath
+                  // (or swaps this screen for it when there is none).
+                  setTimeout(() => router.dismissTo('/machines'), 80);
                 }}
                 haptic
                 scaleTo={0.97}

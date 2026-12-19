@@ -178,6 +178,8 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="agents" options={{ headerShown: false }} />
+          {/* One project of a hub machine — the agents screen, one level down. */}
+          <Stack.Screen name="project/[project]" options={{ headerShown: false }} />
           {/* Chat draws its own header — letting Stack render one re-introduces
               react-native-screens' automatic bottom safe-area padding, which
               shows up as a cream strip below the composer. */}

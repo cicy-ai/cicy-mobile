@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { showBackButton } from '@/src/lib/telegram';
 import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +11,6 @@ import {
   ActivityIndicator,
   AppState,
   type AppStateStatus,
-  BackHandler,
   FlatList,
   Linking,
   Modal,
@@ -132,6 +132,18 @@ function useTeamLiveMetrics(
   return metrics;
 }
 
+// Last successfully loaded roster per team (memory only — it is a paint
+// seed, every mount still reloads). Shared by the project list and the
+// project screens stacked on top of it.
+type RosterSnapshot = {
+  agents: Agent[];
+  projects: ProjectGroup[];
+  hostPaneId: string | null;
+  gatewayByName: Record<string, boolean>;
+};
+const rosterCache = new Map<string, RosterSnapshot>();
+const initialSeed = (teamId: string | null | undefined) => (teamId ? rosterCache.get(teamId) : undefined);
+
 export default function Agents() {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -142,36 +154,53 @@ export default function Agents() {
   // Hub machines show EVERY agent on the node, grouped by project; QR-scanned
   // customs keep the one-master-and-its-workers view.
   const hubMode = currentTeam?.kind === 'hub';
-  const [projects, setProjects] = useState<ProjectGroup[]>([]);
-  // Hub machines are two levels: the home lists PROJECTS only; tapping one
-  // lists that project's agents. null = project list.
-  const [openProject, setOpenProject] = useState<string | null>(null);
-  // The project → agents step is screen state, not a route, so the Android
-  // back button (and the predictive gesture) would pop the whole screen to
-  // the machine list. Intercept it while a project is open: back = project list.
-  const inProjectRef = useRef(false);
-  inProjectRef.current = hubMode && !!openProject;
+  const [projects, setProjects] = useState<ProjectGroup[]>(() => initialSeed(currentTeamId)?.projects ?? []);
+  // Hub machines are two levels, and each level is its own ROUTE: /agents
+  // lists the projects, /project/<id> lists that project's agents (this same
+  // component, mounted a second time — see app/project/[project].tsx). The
+  // step used to be screen state, so every "back" the platform owns skipped a
+  // level and landed on the machine list: the Android button (patched by
+  // intercepting hardwareBackPress), the iOS edge-swipe, the browser's back
+  // button, Telegram's header button. As a route it is ordinary history and
+  // all of them step back exactly one level with no interception at all.
+  const { project: projectParam } = useLocalSearchParams<{ project?: string }>();
+  const openProject = projectParam ? `p:${String(projectParam)}` : null;
+  const enterProject = useCallback((key: string) => {
+    router.push({ pathname: '/project/[project]', params: { project: key.replace(/^p:/, '') } });
+  }, []);
+  // A project URL opened cold (web reload / shared link) has nothing beneath it.
+  const leaveProject = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/agents');
+  }, []);
+  // Telegram's header back button — this screen never offered one, so the
+  // only way up was through the drawer. Project → project list; project list
+  // → machine list (hub machines of a signed-in account; a QR-scanned team
+  // has nothing above it).
+  const canStepBack = !!openProject || (hubMode && !!session);
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (!inProjectRef.current) return false;
-        setOpenProject(null);
-        return true;
-      });
-      return () => sub.remove();
-    }, []),
+      if (!canStepBack) return;
+      return showBackButton(() => (openProject ? leaveProject() : router.dismissTo('/machines')));
+    }, [canStepBack, openProject, leaveProject]),
   );
 
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Both levels mount their own copy of this screen, so the roster is seeded
+  // from a per-team cache: stepping into a project (or back out) paints at
+  // once from what the other level already loaded, and refreshes behind it.
+  const seed = currentTeamId ? rosterCache.get(currentTeamId) : undefined;
+  const loadedTeamRef = useRef<string | null>(null);
+
+  const [agents, setAgents] = useState<Agent[]>(() => seed?.agents ?? []);
+  const [loading, setLoading] = useState(!seed);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [titleModalOpen, setTitleModalOpen] = useState(false);
-  const [gatewayByName, setGatewayByName] = useState<Record<string, boolean>>({});
+  const [gatewayByName, setGatewayByName] = useState<Record<string, boolean>>(() => seed?.gatewayByName ?? {});
   // Team master pane id (derived per load) — needed as master_pane_id when
   // creating a worker, and to shield the master row from swipe-delete.
-  const [hostPaneId, setHostPaneId] = useState<string | null>(null);
+  const [hostPaneId, setHostPaneId] = useState<string | null>(() => seed?.hostPaneId ?? null);
   // create-member dialog + swipe-delete confirm state.
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
@@ -198,10 +227,11 @@ export default function Agents() {
   const ota = useOtaReady();
   const [apkUpdate, setApkUpdate] = useState<ApkUpdate | null>(null);
   useEffect(() => {
+    if (projectParam) return; // the list underneath already asked
     let alive = true;
     checkApkUpdate().then((u) => { if (alive && u) setApkUpdate(u); }).catch(() => {});
     return () => { alive = false; };
-  }, []);
+  }, [projectParam]);
 
   // Only poll while this screen is the focused route — navigating into a chat
   // pauses ALL roster/metric requests (they resume on return).
@@ -351,9 +381,11 @@ export default function Agents() {
       const rest = everyone.filter((a) => !placed.has(wid(a)));
       if (rest.length) sections.push({ key: 'p:ungrouped', label: t('agents.projectUngrouped'), members: rest });
       const current = openProject ? sections.find((sec) => sec.key === openProject) : null;
-      if (current) {
-        // Inside a project: its agents only, flat (the header names the project).
-        for (const a of current.members) pushTree(a, 0);
+      if (openProject) {
+        // Inside a project: its agents only, flat (the header names the
+        // project). A project that is gone (deleted / emptied) lists nothing
+        // rather than falling through to the cards of the level above.
+        for (const a of current?.members ?? []) pushTree(a, 0);
         return rows;
       }
       // Home: one card per project.
@@ -462,6 +494,7 @@ export default function Agents() {
         setProjects(groups);
         compose(workerRows);
         setError(null);
+        loadedTeamRef.current = currentTeam.id;
         return;
       }
       setProjects([]);
@@ -531,25 +564,41 @@ export default function Agents() {
       composeFromWorkersRef.current = compose;
       compose(workerRows);
       setError(null);
+      loadedTeamRef.current = currentTeam.id;
     } catch (e: any) {
       setError(String(e?.message ?? e));
     }
   }, [currentTeam, hubMode]);
 
-  // Team switched → wipe the previous team's list immediately. Without this
-  // the old agents (and any stale error) linger until the new fetch lands —
-  // or forever, if the new team's server errors out.
+  // Team switched → swap in that team's cached roster, or wipe the list.
+  // Without this the old agents (and any stale error) linger until the new
+  // fetch lands — or forever, if the new team's server errors out. Skipped on
+  // mount: the state was just seeded for this very team.
+  const shownTeamRef = useRef(currentTeamId);
   useEffect(() => {
-    setAgents([]);
-    setProjects([]);
-    setOpenProject(null);
+    if (shownTeamRef.current === currentTeamId) return;
+    shownTeamRef.current = currentTeamId;
+    loadedTeamRef.current = null;
+    const c = currentTeamId ? rosterCache.get(currentTeamId) : undefined;
+    setAgents(c?.agents ?? []);
+    setProjects(c?.projects ?? []);
+    setHostPaneId(c?.hostPaneId ?? null);
+    setGatewayByName(c?.gatewayByName ?? {});
     setError(null);
   }, [currentTeamId]);
+
+  // Publish what this copy loaded so the other level can paint from it.
+  useEffect(() => {
+    if (!currentTeamId || loadedTeamRef.current !== currentTeamId) return;
+    rosterCache.set(currentTeamId, { agents, projects, hostPaneId, gatewayByName });
+  }, [currentTeamId, agents, projects, hostPaneId, gatewayByName]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setLoading(true);
+      // Spinner only when there is nothing to show yet.
+      const teamId = useAuthStore.getState().currentTeamId;
+      setLoading(!(teamId && rosterCache.has(teamId)));
       await load();
       if (!cancelled) setLoading(false);
       // First data is in (or errored) — hand off from the boot splash straight
@@ -560,6 +609,17 @@ export default function Agents() {
       cancelled = true;
     };
   }, [load]);
+
+  // Coming back to this copy (out of a project, or out of a chat): the other
+  // screens may have changed the roster while this one sat paused underneath,
+  // and its push channel recomposes from the panes it loaded itself — reload.
+  const focusedOnceRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focusedOnceRef.current) void load();
+      focusedOnceRef.current = true;
+    }, [load]),
+  );
 
   // Poll every POLL_INTERVAL_MS while the agents screen is mounted AND the app
   // is foregrounded. We pause on background to avoid burning battery / data
@@ -672,7 +732,7 @@ export default function Agents() {
   const renderHeader = () => (
     <View style={styles.headerRow}>
       <PressableScale
-        onPress={() => (hubMode && openProject ? setOpenProject(null) : setDrawerOpen(true))}
+        onPress={() => (hubMode && openProject ? leaveProject() : setDrawerOpen(true))}
         haptic
         scaleTo={0.94}
         style={styles.iconBtn}
@@ -690,7 +750,7 @@ export default function Agents() {
 
       <View style={styles.titleWrap}>
         {currentTeam && hubMode && openProject ? (
-          <PressableScale onPress={() => setOpenProject(null)} haptic={false} scaleTo={0.97} style={styles.titleBtn}>
+          <PressableScale onPress={leaveProject} haptic={false} scaleTo={0.97} style={styles.titleBtn}>
             <Text variant="h3" numberOfLines={1} style={{ textAlign: 'center' }}>
               {openProjectLabel}
             </Text>
@@ -1095,7 +1155,7 @@ export default function Agents() {
           <View style={{ height: spacing.xl }} />
           <Button
             title={session ? t('agents.toMachines') : t('login.entry')}
-            onPress={() => router.replace(session ? '/machines' : '/login')}
+            onPress={() => (session ? router.dismissTo('/machines') : router.replace('/login'))}
           />
           <PressableScale onPress={() => router.push('/scan')} style={{ paddingVertical: spacing.md }} hitSlop={8}>
             <Text variant="callout" tone="muted">{t('agents.scanToAdd')}</Text>
@@ -1172,7 +1232,7 @@ export default function Agents() {
         renderItem={({ item }) =>
           item.kind === 'projectCard' ? (
             <PressableScale
-              onPress={() => setOpenProject(item.key)}
+              onPress={() => enterProject(item.key)}
               onLongPress={() => {
                 const g = projects.find((x) => `p:${x.id}` === item.key);
                 if (g) setRenameProject(g);
