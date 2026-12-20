@@ -124,7 +124,7 @@ export function Composer({
     };
     return known[m] ? t(known[m]) : m;
   };
-  const { phase, start, stop, getLevel, startedAtRef } = useVoiceRecorder({
+  const { phase, start, stop, getLevel, startedAtRef, liveText } = useVoiceRecorder({
     onTranscript: (txt) => {
       if (IS_WEB && deliverRef.current === 'draft') {
         const cur = valueRef.current;
@@ -332,6 +332,14 @@ export function Composer({
   return (
     <View style={styles.wrap}>
       {/* Hint floats above the pill while recording (reference design). */}
+      {/* The words as they are heard — the recogniser answers while you talk. */}
+      {IS_WEB && liveText && (isRecording || isTranscribing) ? (
+        <View style={[styles.liveText, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text variant="body" numberOfLines={4} ellipsizeMode="head">
+            {liveText}
+          </Text>
+        </View>
+      ) : null}
       {isRecording && (!IS_WEB || webMode === 'tap' || holdHint) && (
         <Text
           variant="caption"
@@ -584,6 +592,13 @@ function RecTimer({ since, color }: { since: { current: number }; color: string 
 const styles = StyleSheet.create({
   wrap: {
     flex: 1,
+  },
+  liveText: {
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   recordHint: {
     textAlign: 'center',

@@ -33,7 +33,7 @@ fail=0
 run() {
   local name=$1; shift
   echo "▸ $name"
-  if node "e2e/$name.test.mjs" "$ROOT" "$DIST" "$@" 2>&1 | grep -E '^(PASS|FAIL|[0-9]+ FAILED|ALL PASSED|Error|TRANSCRIPT)' ; then :; fi
+  if node "e2e/$name.test.mjs" "$ROOT" "$DIST" "$@" 2>&1 | grep -E '^(PASS|FAIL|[0-9]+ FAILED|ALL PASSED|Error|TRANSCRIPT|LIVE-DURING)' ; then :; fi
   [ "${PIPESTATUS[0]}" -eq 0 ] || fail=1
 }
 run nav "My machines"
@@ -44,5 +44,12 @@ if [ -n "${E2E_SAY_WAV:-}" ] && [ -n "${OPENAI_API_KEY:-}" ]; then
   SAY_WAV=$E2E_SAY_WAV E2E_DIR=$OUT run voice-real x "$OUT/shots" e2e
 else
   echo "▸ voice-real skipped (set E2E_SAY_WAV and OPENAI_API_KEY)"
+fi
+# voice-live: the same speech, streamed to a machine's live relay
+# (E2E_LIVE_RELAY=ws://host:port of a cicy-code that serves /api/stt/live).
+if [ -n "${E2E_SAY_WAV:-}" ] && [ -n "${E2E_LIVE_RELAY:-}" ]; then
+  SAY_WAV=$E2E_SAY_WAV E2E_DIR=$OUT run voice-live x "$OUT/shots" e2e
+else
+  echo "▸ voice-live skipped (set E2E_SAY_WAV and E2E_LIVE_RELAY)"
 fi
 [ $fail -eq 0 ] && echo "E2E: ALL SUITES PASSED" || { echo "E2E: FAILURES"; exit 1; }

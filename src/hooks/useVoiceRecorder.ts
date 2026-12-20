@@ -250,5 +250,6 @@ export function useVoiceRecorder({ onTranscript, onError, language }: Options) {
     // Web-only extras (see useVoiceRecorder.web.ts); absent here.
     getLevel: undefined as undefined | (() => number),
     startedAtRef,
+    liveText: '',
   };
 }

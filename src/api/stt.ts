@@ -16,6 +16,9 @@ let sttAgentId = '';
 export function setSttAgent(agentId: string | null | undefined) {
   sttAgentId = String(agentId || '').trim();
 }
+export function getSttAgent(): string {
+  return sttAgentId;
+}
 
 // Upload a recorded audio file to /api/stt and return the transcript.
 // Throws on any failure; the MicButton component shows the message to the user.
