@@ -22,6 +22,11 @@ import { getDeviceLocale, normalizeChineseVariant } from '@/src/lib/locale';
 const IS_WEB = Platform.OS === 'web';
 const MIN_RECORD_MS = 350;
 
+/** Browser-only capability probe; the native app always has a voice stack. */
+export function voiceInputSupported(): boolean {
+  return !IS_WEB;
+}
+
 export type VoicePhase = 'idle' | 'recording' | 'transcribing';
 
 type Options = {
@@ -242,5 +247,8 @@ export function useVoiceRecorder({ onTranscript, onError, language }: Options) {
     start,
     stop,
     durationMs: 0,
+    // Web-only extras (see useVoiceRecorder.web.ts); absent here.
+    getLevel: undefined as undefined | (() => number),
+    startedAtRef,
   };
 }

@@ -8,7 +8,8 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test:e2e": "bash e2e/run.sh"
   },
   "dependencies": {
     "@cicy/mobile-code-runtime": "file:modules/cicy-code-runtime",

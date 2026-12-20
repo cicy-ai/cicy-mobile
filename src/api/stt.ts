@@ -79,3 +79,27 @@ export async function transcribeAudio(fileUri: string, opts?: { language?: strin
   if (!json?.text) throw new Error('empty transcript');
   return { text: await normalizeChineseVariant(json.text) };
 }
+
+// Browser counterpart of transcribeAudio: the recording is a Blob, not a file.
+export async function transcribeBlob(blob: Blob, filename: string, opts?: { language?: string }): Promise<STTResult> {
+  const { serverUrl, token } = useAuthStore.getState();
+  if (!serverUrl || !token) throw new Error('not authenticated');
+  const form = new FormData();
+  form.append('file', blob, filename);
+  const language = opts?.language || getDeviceLocale().whisperLang;
+  if (language) form.append('language', language);
+  if (sttAgentId) form.append('agent_id', sttAgentId);
+  let res: Response;
+  try {
+    res = await fetch(`${serverUrl}/api/stt`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+  } catch {
+    throw new Error('stt_network');
+  }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`stt ${res.status}: ${detail.slice(0, 200)}`);
+  }
+  const json = (await res.json()) as STTResult;
+  if (!json?.text) throw new Error('stt_empty');
+  return { text: await normalizeChineseVariant(json.text) };
+}

@@ -1,0 +1,100 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+const [proj, dist, allMachinesLabel] = process.argv.slice(2);
+const require = createRequire(proj + '/');
+const puppeteer = require('puppeteer');
+const TYPES = { html: 'text/html', js: 'application/javascript', json: 'application/json', png: 'image/png', ico: 'image/x-icon', ttf: 'font/ttf', css: 'text/css' };
+const server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const tries = [p, p + '.html', p.startsWith('/project/') ? '/project/[project].html' : null, p.startsWith('/chat/') ? '/chat/[agentId].html' : null, '/index.html'].filter(Boolean);
+  for (const t of tries) {
+    const f = path.join(dist, t);
+    if (fs.existsSync(f) && fs.statSync(f).isFile()) {
+      res.writeHead(200, { 'content-type': TYPES[f.split('.').pop()] || 'application/octet-stream' });
+      return res.end(fs.readFileSync(f));
+    }
+  }
+  res.writeHead(404); res.end();
+}).listen(0);
+const base = `http://localhost:${server.address().port}`;
+const mock = (u) => {
+  const p = u.pathname;
+  const res = (cpu, mem) => ({ cpuPercent: cpu, memoryUsedMB: mem, memoryTotalMB: 32000, diskUsedGB: 82, diskTotalGB: 96 });
+  if (p === '/api/instances') return { owner: 't@x.com', instances: [
+    { instanceId: 'i1', name: 'dev-box', platform: 'linux', proxyHost: 'dev-box.hub.test', proxyAvailable: true, online: true, version: '2.1.373', cpuCores: 8, memoryTotalMB: 32000, resources: { cpu_usage_pct: 37, mem_usage_pct: 51 }, agents: [{ agentId: 'w-101', title: 'cicy-mobile 开发', agentType: 'claude', latestResponse: '已发布:热更新 u202612192020 上线,Web 端也已更新' }, { agentId: 'w-102', title: 'OTA 发布助手', agentType: 'codex', working: true, latestQuestion: '把 chrome/ 加到 .gitignore,看下 mobile 做 ota,找到可优化的 issue' }, { agentId: 'w-103', title: '安全审计', agentType: 'cicy', latestResponse: '高危 3 项,中危 3 项,详见报告' }, { agentId: 'w-104', title: 'hub 运维', agentType: 'claude', latestResponse: 'NATS 已重启,写入恢复' }], lastSeenAt: new Date().toISOString() },
+    { instanceId: 'i2', name: 'mac-studio', platform: 'darwin', proxyHost: 'mac-studio.hub.test', proxyAvailable: true, online: true, version: '2.1.373', cpuCores: 12, memoryTotalMB: 64000, resources: { cpu_usage_pct: 8, mem_usage_pct: 33 }, agents: [{ agentId: 'w-201', title: '文档整理', agentType: 'claude' }, { agentId: 'w-202', title: 'Luckgram 桌面端', agentType: 'codex', working: true, latestQuestion: '用 self-hosted 重新构建 Windows 安装包' }], lastSeenAt: new Date().toISOString() },
+    { instanceId: 'i3', name: 'win-office', platform: 'win32', proxyHost: 'win-office.hub.test', proxyAvailable: true, online: true, version: '2.1.370', cpuCores: 16, memoryTotalMB: 32000, resources: { cpu_usage_pct: 92, mem_usage_pct: 74 }, agents: [{ agentId: 'w-301', title: '数据看板', agentType: 'cicy' }], lastSeenAt: new Date().toISOString() } ] };
+  const names = ['cicy-mobile 开发', 'OTA 发布助手', '安全审计', 'hub 运维', 'Luckgram 桌面端', '文档整理', '客服话术', '数据看板'];
+  if (p === '/api/panes') return { panes: names.map((t, i) => ({ pane_id: `w-10${i + 1}:main.0`, title: t, agent_type: ['claude', 'codex', 'cicy'][i % 3], role: i === 0 ? 'master' : 'worker', workspace: '/home/cicy/projects/x' })) };
+  if (p === '/api/groups') return { groups: [
+    { id: 1, name: 'cicy-mobile', description: '移动端 App 与热更新', pane_ids: ['w-101:main.0', 'w-102:main.0', 'w-103:main.0'], is_default: true },
+    { id: 2, name: '基础设施', description: 'hub、NATS、网关', pane_ids: ['w-104:main.0'] },
+    { id: 3, name: 'Luckgram', pane_ids: ['w-105:main.0', 'w-106:main.0'] },
+    { id: 4, name: '运营', pane_ids: ['w-107:main.0', 'w-108:main.0'] } ] };
+  if (p === '/api/poll') return { agents: names.map((t, i) => ({ name: `w-10${i + 1}`, pane_id: 'w-101', title: t, agent_type: ['claude', 'codex', 'cicy'][i % 3], status: i % 3 === 1 ? 'working' : 'idle' })) };
+  if (p === '/api/agents/current-reply-batch') return { success: true, metrics: Object.fromEntries(names.map((t, i) => [`w-10${i + 1}`, { status: i % 3 === 1 ? 'working' : 'idle', ctx_pct: 12 + i * 9, model: 'claude-fable-5-2', last_active_at: Date.now() / 1000 - i * 900 }])) };
+  return {};
+};
+const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--no-proxy-server'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
+await page.evaluateOnNewDocument(() => { Object.defineProperty(navigator, 'language', { get: () => 'zh-CN' }); Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'zh'] }); });
+await page.setRequestInterception(true);
+page.on('request', (r) => {
+  const u = new URL(r.url());
+  if (u.origin === base) return r.continue();
+  if (r.method() === 'OPTIONS') return r.respond({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+  if (u.pathname.startsWith('/api/')) return r.respond({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(mock(u)) });
+  return r.abort();
+});
+page.on('pageerror', (e) => console.log('PAGEERROR', String(e).slice(0, 200)));
+await page.evaluateOnNewDocument(() => {
+  localStorage.setItem('cicy_session', 'hubtok'); localStorage.setItem('cicy_recent_agents_v1', JSON.stringify({ sortRecent: false, byTeam: { 'inst:i1': { 'w-101': Date.now() - 6e4, 'w-103': Date.now() - 9e5 }, 'inst:i2': { 'w-201': Date.now() - 4e6 } } })); localStorage.setItem('cicy_user_email', 't@x.com');
+});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Topmost *visible* element whose own text equals `text` (hidden stacked screens are skipped via hit-testing).
+const locate = (text) => page.evaluate((text) => {
+  for (const el of document.querySelectorAll('div,span')) {
+    if (el.children.length || el.textContent.trim() !== text) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return { x, y };
+  }
+  return null;
+}, text);
+const waitText = async (text, ms = 15000) => { const t0 = Date.now(); for (;;) { const p = await locate(text); if (p) return p; if (Date.now() - t0 > ms) throw new Error('timeout waiting for "' + text + '" at ' + page.url()); await sleep(150); } };
+const click = async (text) => { const p = await waitText(text); await page.mouse.click(p.x, p.y); await sleep(700); };
+const visible = async (text) => !!(await locate(text));
+const where = () => new URL(page.url()).pathname;
+let fails = 0;
+const check = (name, ok, extra = '') => { if (!ok) fails += 1; console.log(ok ? 'PASS' : 'FAIL', name, extra); };
+const headerLeft = async () => { await page.mouse.click(36, 36); await sleep(700); };
+
+
+const out = process.argv[5]; const tag = process.argv[6] || 'before';
+const dark = process.argv[7] === 'dark';
+if (dark) await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+const shot = async (n) => { await sleep(900); await page.screenshot({ path: `${out}/${tag}-${n}${dark ? '-dark' : ''}.png` }); };
+await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+fails = 0; const check2 = (n, ok, d = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + n + ' ' + d); if (!ok) fails += 1; };
+const has2 = (txt) => page.evaluate((x) => document.body.innerText.includes(x), txt);
+const where2 = () => new URL(page.url()).pathname;
+await waitText('dev-box');
+check2('home lists working agents from every machine', (await has2('OTA 发布助手')) && (await has2('Luckgram 桌面端')) && (await has2('正在工作')));
+check2('home lists recently used agents', (await has2('最近使用')) && (await has2('文档整理')));
+await page.type('input', 'luck'); await sleep(500);
+check2('search narrows to the match', (await has2('Luckgram 桌面端')) && !(await has2('安全审计')) && !(await has2('win-office')));
+await page.type('input', 'zzz'); await sleep(400);
+check2('search with no match says so', await has2('没有找到'));
+for (let k = 0; k < 7; k += 1) await page.keyboard.press('Backspace'); await sleep(400);
+await click('Luckgram 桌面端'); await sleep(2500);
+check2('one tap from home opens an agent on ANOTHER machine', where2() === '/chat/w-202', where2());
+const team = await page.evaluate(() => (localStorage.getItem('cicy_teams_v1') || '').replace(/.*currentTeamId/, ''));
+check2('…and the machine was switched to the one that owns it', String(team).includes('i2'), String(team).slice(0, 120));
+await page.goBack(); await sleep(1200);
+check2('back from that chat returns home', where2() === '/machines' || where2() === '/', where2());
+await browser.close(); server.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

@@ -19,13 +19,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PressableScale } from './PressableScale';
 import { Text } from './Text';
-import { useVoiceRecorder } from '@/src/hooks/useVoiceRecorder';
+import { useVoiceRecorder, voiceInputSupported } from '@/src/hooks/useVoiceRecorder';
 import {
   captureMedia, pickDocuments, pickImages, type PendingAttachment,
 } from '@/src/lib/attachments';
 import { radius, spacing, type as typeScale, useTheme } from '@/src/theme';
 
 const IS_WEB = Platform.OS === 'web';
+// Touch-first browser (phone, Telegram Mini App) vs. mouse + keyboard.
+const COARSE_POINTER =
+  IS_WEB && typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+// The mic is pressed and held: no text selection, no long-press callout, and
+// the page must not scroll under a finger that is sliding up to cancel.
+const WEB_MIC_STYLE = IS_WEB
+  ? ({ cursor: 'pointer', userSelect: 'none', touchAction: 'none', WebkitTouchCallout: 'none' } as object)
+  : null;
 
 type Props = {
   /** Controlled text — the page owns it so it can restore on send failure. */
@@ -92,7 +100,61 @@ export function Composer({
     }
   }, [mode]);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const { phase, start, stop } = useVoiceRecorder({ onTranscript, onError });
+  // ── Web voice ────────────────────────────────────────────────────────────
+  // One mic button, two gestures:
+  //   tap  → dictate. The words land in the box to be checked and sent — a
+  //          mis-heard instruction to an agent is expensive, and a keyboard is
+  //          right there to fix it. Enter / ✓ finishes, Esc / ✕ cancels.
+  //   hold → push-to-talk, exactly like the app: release sends, slide up
+  //          cancels.
+  const webVoice = IS_WEB && voiceInputSupported();
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  // Where the next transcript goes. Decided when the recording ends.
+  const deliverRef = useRef<'send' | 'draft'>('send');
+  const voiceErrorText = (m: string) => {
+    const known: Record<string, string> = {
+      mic_denied: 'voice.errDenied',
+      mic_missing: 'voice.errMissing',
+      mic_busy: 'voice.errBusy',
+      mic_unsupported: 'voice.errUnsupported',
+      no_audio: 'voice.errNoAudio',
+      stt_empty: 'voice.errEmpty',
+      stt_network: 'voice.errNetwork',
+    };
+    return known[m] ? t(known[m]) : m;
+  };
+  const { phase, start, stop, getLevel, startedAtRef } = useVoiceRecorder({
+    onTranscript: (txt) => {
+      if (IS_WEB && deliverRef.current === 'draft') {
+        const cur = valueRef.current;
+        onChangeText(cur && !/\s$/.test(cur) ? `${cur} ${txt}` : cur + txt);
+        // A keyboard user carries straight on typing; on a touch screen
+        // focusing would throw the on-screen keyboard over the result.
+        focusDraftRef.current = !COARSE_POINTER;
+        return;
+      }
+      onTranscript(txt);
+    },
+    onError: (m) => onError?.(voiceErrorText(m)),
+  });
+  // The box is not on screen while the pill shows "transcribing", so the
+  // focus has to wait until the recorder is idle and the box is back.
+  const focusDraftRef = useRef(false);
+  useEffect(() => {
+    if (phase !== 'idle' || !focusDraftRef.current) return;
+    focusDraftRef.current = false;
+    const raf = requestAnimationFrame(() => {
+      const el = inputRef.current as any;
+      el?.focus();
+      el?.setSelectionRange?.(1e9, 1e9); // caret after the new words
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [phase]);
+  // 'hold' while the pointer is still down, 'tap' once it was a short press.
+  const [webMode, setWebMode] = useState<'hold' | 'tap' | null>(null);
+  const [holdHint, setHoldHint] = useState(false);
+  const webPressRef = useRef<{ up: () => void } | null>(null);
 
   const isRecording = phase === 'recording';
   const isTranscribing = phase === 'transcribing';
@@ -100,10 +162,8 @@ export function Composer({
   // Attach works on web too: expo-image-picker / expo-document-picker fall back
   // to a native <input type=file> in the browser. (Was gated off with !IS_WEB.)
   const canAttach = !!onPickAttachments;
-  // Voice hold-to-talk stays native-only: it needs expo-audio recording +
-  // expo-speech-recognition, neither of which has a web implementation. Enabling
-  // it on web would render a mic UI whose recorder throws. A web voice path would
-  // be a separate MediaRecorder + Web Speech API build.
+  // The 按住说话 voice MODE (the whole pill is the button) is native-only. The
+  // browser gets a mic button inside the text pill instead — see `webVoice`.
   const showVoice = !IS_WEB;
 
   // Slide-up-to-cancel (per the reference shots): while holding, moving the
@@ -129,6 +189,92 @@ export function Composer({
       setCancelIntent(intent);
     }
   };
+  const TAP_MS = 350;
+  const finishWebVoice = (how: 'send' | 'draft' | 'cancel') => {
+    deliverRef.current = how === 'send' ? 'send' : 'draft';
+    setWebMode(null);
+    setHoldHint(false);
+    cancelIntentRef.current = false;
+    setCancelIntent(false);
+    void stop({ cancel: how === 'cancel' });
+  };
+  // Pointer-down on the mic. Everything after is tracked on the window, since
+  // the button itself is replaced by the recording UI as soon as we start.
+  const onWebMicDown = (e: GestureResponderEvent) => {
+    if (disabled || phase !== 'idle' || webPressRef.current) return;
+    const downAt = Date.now();
+    const y0 = e.nativeEvent.pageY;
+    let live = false;
+    let released = false;
+    cancelIntentRef.current = false;
+    setCancelIntent(false);
+    setWebMode('hold');
+    const hintTimer = setTimeout(() => setHoldHint(true), TAP_MS);
+    const move = (ev: PointerEvent) => {
+      if (Date.now() - downAt < TAP_MS) return;
+      const intent = y0 - ev.pageY > CANCEL_DY;
+      if (intent !== cancelIntentRef.current) {
+        cancelIntentRef.current = intent;
+        setCancelIntent(intent);
+      }
+    };
+    const up = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(hintTimer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      webPressRef.current = null;
+      setHoldHint(false);
+      const held = Date.now() - downAt;
+      // A short press — or a release that only happened because the browser's
+      // permission prompt took the pointer away — is a tap: keep recording.
+      if (held < TAP_MS || !live) {
+        setWebMode('tap');
+        return;
+      }
+      finishWebVoice(cancelIntentRef.current ? 'cancel' : 'send');
+    };
+    webPressRef.current = { up };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    void (start() as unknown as Promise<boolean>).then((ok) => {
+      live = ok === true;
+      if (!live) {
+        // Could not start (denied, no mic): drop the gesture entirely.
+        released = true;
+        clearTimeout(hintTimer);
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        webPressRef.current = null;
+        setWebMode(null);
+        setHoldHint(false);
+      }
+    });
+  };
+  // Tap mode is driven from the keyboard too. Captured on the window so it
+  // works wherever focus happens to be, and so Enter doesn't also send.
+  useEffect(() => {
+    if (!IS_WEB || webMode !== 'tap' || phase !== 'recording') return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Enter' || ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finishWebVoice(ev.key === 'Enter' ? 'draft' : 'cancel');
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webMode, phase]);
+  // The recorder can end on its own (time cap, failure): leave no mode behind.
+  useEffect(() => {
+    if (phase === 'idle' && !webPressRef.current) setWebMode(null);
+  }, [phase]);
+
   const onHoldEnd = () => {
     const cancel = cancelIntentRef.current;
     cancelIntentRef.current = false;
@@ -186,12 +332,18 @@ export function Composer({
   return (
     <View style={styles.wrap}>
       {/* Hint floats above the pill while recording (reference design). */}
-      {isRecording && (
+      {isRecording && (!IS_WEB || webMode === 'tap' || holdHint) && (
         <Text
           variant="caption"
           style={[styles.recordHint, { color: cancelIntent ? theme.danger : theme.textMuted }]}
         >
-          {cancelIntent ? t('voice.releaseToCancel') : t('voice.slideUpCancelHint')}
+          {cancelIntent
+            ? t('voice.releaseToCancel')
+            : !IS_WEB
+            ? t('voice.slideUpCancelHint')
+            : webMode === 'tap'
+            ? t(COARSE_POINTER ? 'voice.tapHintTouch' : 'voice.tapHintKeys')
+            : t('voice.holdHint')}
         </Text>
       )}
       <View
@@ -203,7 +355,49 @@ export function Composer({
           },
         ]}
       >
-        {mode === 'voice' && showVoice ? (
+        {IS_WEB && (isRecording || isTranscribing || webMode) ? (
+          <>
+            {webMode === 'tap' && !isTranscribing ? (
+              <PressableScale
+                onPress={() => finishWebVoice('cancel')}
+                haptic={false}
+                scaleTo={0.9}
+                hitSlop={6}
+                style={styles.iconBtn}
+                accessibilityLabel={t('voice.cancel')}
+              >
+                <Ionicons name="close" size={22} color={isRecording ? theme.accentText : theme.text} />
+              </PressableScale>
+            ) : null}
+            <View style={styles.holdZone}>
+              {isRecording ? (
+                <>
+                  <Waveform color={theme.accentText} paused={cancelIntent} getLevel={getLevel} />
+                  <RecTimer since={startedAtRef} color={theme.accentText} />
+                </>
+              ) : isTranscribing ? (
+                <>
+                  <ActivityIndicator size="small" color={theme.textMuted} />
+                  <Text variant="bodyMedium" tone="muted">{t('voice.transcribing')}</Text>
+                </>
+              ) : (
+                <ActivityIndicator size="small" color={theme.textMuted} />
+              )}
+            </View>
+            {isRecording && webMode === 'tap' ? (
+              <PressableScale
+                onPress={() => finishWebVoice('draft')}
+                haptic={false}
+                scaleTo={0.9}
+                hitSlop={6}
+                style={[styles.send, { backgroundColor: theme.accentText }]}
+                accessibilityLabel={t('voice.done')}
+              >
+                <Ionicons name="checkmark" size={20} color={theme.accent} />
+              </PressableScale>
+            ) : null}
+          </>
+        ) : mode === 'voice' && showVoice ? (
           <>
             {/* Side icons hide while recording — the pill becomes pure waveform. */}
             {!isRecording && !isTranscribing && canAttach &&
@@ -268,6 +462,17 @@ export function Composer({
               editable={!disabled}
               style={[styles.input, typeScale.body, { color: theme.text }]}
             />
+            {webVoice ? (
+              <View
+                onStartShouldSetResponder={() => !disabled}
+                onResponderGrant={onWebMicDown}
+                style={[styles.iconBtn, WEB_MIC_STYLE]}
+                accessibilityRole="button"
+                accessibilityLabel={t('voice.mic')}
+              >
+                <Ionicons name="mic-outline" size={23} color={theme.text} />
+              </View>
+            ) : null}
             {hasText || (canSendEmpty && !sending) ? (
               <PressableScale
                 onPress={onSubmit}
@@ -326,23 +531,54 @@ export function Composer({
 // heights re-randomize on a short interval. Real mic metering isn't exposed
 // uniformly by both speech backends, and the visual is what matters here.
 const WAVE_BARS = 34;
-function Waveform({ color, paused }: { color: string; paused?: boolean }) {
+function Waveform({ color, paused, getLevel }: { color: string; paused?: boolean; getLevel?: () => number }) {
   const [tick, setTick] = useState(0);
+  // With a real meter (web) the bars are a scrolling history of how loud the
+  // voice was: silence is flat, speech moves — proof the mic is hearing you.
+  const histRef = useRef<number[]>([]);
   useEffect(() => {
     if (paused) return; // slide-up-to-cancel → freeze the bars (stop the pulse)
-    const iv = setInterval(() => setTick((n) => n + 1), 120);
+    const iv = setInterval(() => {
+      if (getLevel) {
+        const h = histRef.current;
+        h.push(getLevel());
+        if (h.length > WAVE_BARS) h.shift();
+      }
+      setTick((n) => n + 1);
+    }, getLevel ? 70 : 120);
     return () => clearInterval(iv);
-  }, [paused]);
+  }, [paused, getLevel]);
   const bars = [];
   for (let i = 0; i < WAVE_BARS; i += 1) {
-    // center-weighted pseudo-random heights, reshuffled by `tick`
-    const seed = Math.sin(i * 12.9898 + tick * 78.233) * 43758.5453;
-    const rnd = seed - Math.floor(seed);
-    const centerBoost = 1 - Math.abs(i - WAVE_BARS / 2) / (WAVE_BARS / 2);
-    const h = 4 + Math.round(rnd * 10 * (0.5 + centerBoost));
+    let h: number;
+    if (getLevel) {
+      const hist = histRef.current;
+      const v = hist[hist.length - WAVE_BARS + i] ?? 0;
+      h = 3 + Math.round(v * 21);
+    } else {
+      // center-weighted pseudo-random heights, reshuffled by `tick`
+      const seed = Math.sin(i * 12.9898 + tick * 78.233) * 43758.5453;
+      const rnd = seed - Math.floor(seed);
+      const centerBoost = 1 - Math.abs(i - WAVE_BARS / 2) / (WAVE_BARS / 2);
+      h = 4 + Math.round(rnd * 10 * (0.5 + centerBoost));
+    }
     bars.push(<View key={i} style={[styles.waveBar, { height: h, backgroundColor: color }]} />);
   }
   return <View style={styles.wave}>{bars}</View>;
+}
+
+function RecTimer({ since, color }: { since: { current: number }; color: string }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const iv = setInterval(() => setTick((n) => n + 1), 500);
+    return () => clearInterval(iv);
+  }, []);
+  const s = since.current ? Math.max(0, Math.floor((Date.now() - since.current) / 1000)) : 0;
+  return (
+    <Text variant="caption" style={{ color, fontVariant: ['tabular-nums'], minWidth: 34 }}>
+      {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}
+    </Text>
+  );
 }
 
 const styles = StyleSheet.create({
